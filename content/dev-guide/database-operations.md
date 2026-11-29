@@ -17,7 +17,7 @@ Sisukas uses PostgreSQL hosted on Supabase for application data. The Express bac
 | --- | --- | --- |
 | Runtime database | `backend/src/db/schema.ts`, backend database connection | Tables, constraints, and backend persistence |
 | Drizzle tooling | `backend/drizzle.config.cjs`, `backend/package.json` | Schema generation, migration, or direct schema push |
-| Generated migration history | `backend/drizzle/meta/`, generated `drizzle/*.sql` | Local migration snapshots/journal and migration statements |
+| Canonical migration history | `backend/drizzle/migrations/`, including `meta/_journal.json` | Version-controlled SQL, snapshots, and migration metadata (#197) |
 | Custom SQL | `backend/drizzle/sql/0001_*.sql` through `0005_*.sql` | RLS enablement, policies/grants, active-plan invariant, standalone Calendar preference migration |
 | RLS integration tests | `backend/tests/rls.*.test.ts`, `rls.setup.ts` | Supabase Auth sessions and Data API requests exercising policies |
 | Database migration journal | `drizzle.__drizzle_migrations` | Drizzle's database-side record of applied migrations, when present |
@@ -190,7 +190,9 @@ The November 2026 corrected dumps differed in the test database's missing RLS co
 
 ## Migration history
 
-The repository defines `db:generate`, `db:migrate`, and `db:push` npm scripts using `drizzle.config.cjs`. **`db:push` applies schema changes directly and is not a substitute for a complete versioned migration history.** Drizzle's database-side migration journal is normally `drizzle.__drizzle_migrations`; do not confuse it with the local JSON file `drizzle/meta/_journal.json`.
+**The supported contributor workflow uses canonical versioned migrations, not schema push.** `npm run db:push` is disabled; `npm run db:migrate` is restricted to deliberately disposable databases. From `backend/`, use `npm run db:generate` to generate SQL from `src/db/schema.ts`, `npm run db:migrate:local` to apply it to the persistent Compose-managed PostgreSQL 17 database, and `npm run db:check` / `npm run db:test:docker` for offline and isolated-database validation. See [Local Development](../running-locally/) and [Environment Variables](../env/).
+
+The local journal is `backend/drizzle/migrations/meta/_journal.json`; the database-side journal is `drizzle.__drizzle_migrations`. The canonical baseline and provider-identity migrations have timestamps `1795000000000` and `1795000001000`, respectively. **Creating a new local database is not the same operation as adopting migration history on existing Supabase projects.** Test/Production adoption remains a separately reviewed administrative procedure.
 
 ```sql
 SELECT table_schema, table_name
@@ -204,17 +206,19 @@ FROM drizzle.__drizzle_migrations
 ORDER BY created_at, id;
 ```
 
-### Observed November 2026 history
+### Historical investigation (before #197 recovery)
 
 | Artifact / database | Observation |
 | --- | --- |
-| Local `drizzle/meta/_journal.json` | `0000_daffy_salo` (timestamp `1769645984749`), `0001_illegal_the_fallen` (`1771736529154`) |
-| Local snapshots | `0000_snapshot.json` has nine application tables; `0001_snapshot.json` adds `course_snapshots` |
+| Earlier checkout `drizzle/meta/_journal.json` | `0000_daffy_salo` (timestamp `1769645984749`), `0001_illegal_the_fallen` (`1771736529154`) |
+| Earlier checkout snapshots | `0000_snapshot.json` has nine application tables; `0001_snapshot.json` adds `course_snapshots` |
 | Version-controlled custom SQL | `drizzle/sql/0001_rls_enable.sql` through `0005_calendar_visibility_preferences.sql` |
-| Generated historical `.sql` files | Missing from the inspected checkout; local snapshots and journal were also untracked |
+| Earlier generated historical `.sql` files | Missing from the inspected checkout; local snapshots and journal were also untracked |
 | Production journal | One row, with `created_at = 1769645984749`, matching local `0000` |
 | Test journal | `__drizzle_migrations` absent at the time of inspection |
 | Deployed `course_snapshots` | Present with matching inspected definitions and indexes in both projects, despite missing recorded `0001` |
+
+The table above records **pre-recovery findings**, not the current version-controlled migration layout. The recovered canonical migration chain lives under `backend/drizzle/migrations/`. Those historical findings explain why shared database adoption requires independent state checks.
 
 `created_at` is a migration timestamp; do not interpret it as proof of when a migration was executed. A snapshot isn't executable SQL, and an installed table is not proof that a migration was tracked. **Do not copy journal rows, invent replacement SQL hashes, recreate existing tables, or run historical migrations against either existing project.** Recover the migration sequence and test it on a disposable database before reconciling histories.
 
@@ -222,7 +226,9 @@ Custom SQL currently owns RLS grants/policies (`0001`–`0003`) and the deferred
 
 ### New database changes
 
-Until reconciliation is complete, any new table work (including Calendar preferences) must use reviewed, version-controlled SQL, verify the target project, test on test before production, and maintain an explicit application record of what ran in each environment. Coordinate future history reconciliation so the same DDL is not replayed. Do not call an ad-hoc SQL application a successful `db:migrate` run.
+For local development, change `backend/src/db/schema.ts`, generate and review canonical migration SQL, then apply it using `npm run db:migrate:local`. Validate with `npm run db:check` (no database) and `npm run db:test:docker` (temporary PostgreSQL 17). The persistent Compose database is intentionally independent of the historical Test and Production states. Never edit migration hashes or manually add journal entries as part of ordinary development.
+
+Until shared database migration histories have been individually reconciled and approved, deploy changes with a separately reviewed environment-specific plan. Confirm the target Supabase project, preserve backups, test on Test before Production, and avoid replaying the baseline against existing tables. The `#197` journal-adoption scripts are **not contributor migration commands**.
 
 ## Calendar preference migration (`0005`)
 

@@ -37,13 +37,32 @@ The backend uses PostgreSQL (`pg` and Drizzle) and Better Auth. It does **not** 
 | `BETTER_AUTH_URL` | Auth base URL, as configured for the deployment. |
 | `BETTER_AUTH_SECRET` | Secret used by Better Auth; replace the example before real deployment. |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | PostgreSQL connection details. |
-| `DATABASE_URL` | PostgreSQL connection URI, also used by the Drizzle tooling. |
+| `DATABASE_URL` | Backend PostgreSQL connection URI. For local Compose, use the explicit non-SSL URI below. The guarded local migrator validates its own Compose target; it does not trust an arbitrary `.env` URL. |
 | `CORS_ORIGINS` | Allowed cross-origin request origins. |
 | `SISU_WRAPPER_BASE_URL` | Wrapper service base URL. |
 | `RESEND_API_KEY` | Optional for local development: missing/invalid key causes magic-link output in backend logs. |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD` | Credentials for the separate admin-token login mechanism. |
 
-Use the database credentials supplied by the local Compose configuration. `npm run db:push` can change a database directly, while `npm run db:migrate` uses Drizzle migration history. **Do not run either against a shared Supabase database until its migration history has been reconciled.** See [Database Operations](../database-operations/) for the documented November 2026 baseline and read-only inspection steps.
+For persistent local development, start the isolated PostgreSQL 17 container from the repository root:
+
+```bash
+docker compose --profile local up -d postgres-dev
+```
+
+In `backend/.env`, use:
+
+```dotenv
+DATABASE_URL=postgresql://sisukas_local_user:local_dev_only@127.0.0.1:55432/sisukas_local?sslmode=disable
+DB_HOST=127.0.0.1
+DB_PORT=55432
+DB_NAME=sisukas_local
+DB_USER=sisukas_local_user
+DB_PASSWORD=local_dev_only
+```
+
+These are **local-only development credentials**. The host port is `55432` (container port `5432`); the older PostgreSQL 16 service remains separate. `DATABASE_URL` takes precedence in the backend's connection setup. `make setup` does not overwrite an existing `.env`, so update it manually when migrating from older local settings.
+
+From `backend/`, run `npm run db:migrate:local` to apply canonical migrations. `npm run db:generate` generates versioned SQL; `npm run db:check` is an offline consistency check; `npm run db:test:docker` uses separate temporary PostgreSQL instances. `npm run db:push` is disabled, and unrestricted `db:migrate` remains guarded. **Never copy the local `sslmode=disable` URI into Supabase Test or Production.** See [Local Development](../running-locally/) and [Database Operations](../database-operations/).
 
 ## Filters API (`filters-api/.env`)
 

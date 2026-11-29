@@ -17,7 +17,7 @@ make --version
 uv --version
 node --version
 docker --version
-docker-compose version
+docker compose version
 mkcert --version
 ```
 
@@ -28,7 +28,7 @@ If any command fails, install the missing tool:
 | Git | [https://git-scm.com/](https://git-scm.com/) |
 | GNU Make | macOS: comes with Xcode; Linux: `apt install make`; Windows: `choco install make` |
 | uv | [https://docs.astral.sh/uv/getting-started/installation/](https://docs.astral.sh/uv/getting-started/installation/) |
-| Node.js (v18+) | [https://nodejs.org/](https://nodejs.org/) |
+| Node.js (v22 recommended for the backend migration workflow) | [https://nodejs.org/](https://nodejs.org/) |
 | Docker + Compose | [https://www.docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop) |
 | mkcert | [https://github.com/FiloSottile/mkcert](https://github.com/FiloSottile/mkcert) |
 
@@ -124,37 +124,30 @@ HTTPS server running...
 
 ### Terminal 2: Local Database (Postgres)
 
-The backend expects a local Postgres database in development. Start it with Docker Compose from the repository root:
+Use the **persistent PostgreSQL 17** service. From the repository root:
 
 ```bash
-docker-compose up
+docker compose --profile local up -d postgres-dev
+docker compose --profile local ps postgres-dev
 ```
 
-You'll see output like:
+The local database listens at `127.0.0.1:55432` on the host (`5432` inside the container), with database `sisukas_local` and user `sisukas_local_user`. The distinct `postgres17_dev_data` volume preserves data when the container stops. The older `postgres` service still uses PostgreSQL 16 on port 5432; do not start or migrate it for the documented new-contributor path.
 
-```bash
-sisukas-db  | LOG:  database system is ready to accept connections
-```
-
-Warnings about locales are normal and can be ignored. Leave this running for the entire development session.
-
-> [!NOTE]
-> The database runs on `localhost:5432` internally. You don't need to interact with it directly unless debugging.
+> [!IMPORTANT]
+> `make setup` copies `.env.example` files only if `.env` does not already exist. Check `backend/.env` and update existing values manually. Set `DATABASE_URL=postgresql://sisukas_local_user:local_dev_only@127.0.0.1:55432/sisukas_local?sslmode=disable`; keep the `DB_*` fields consistent. See [Environment Variables](../env/).
 
 ### Terminal 3: Backend (API + Authentication)
 
-With the database running, initialize the database tables and start the backend:
+With the database running and `backend/.env` pointing to the local Compose service, apply the **version-controlled Drizzle migrations**:
 
 ```bash
 cd backend
-npm run db:push
+npm run db:migrate:local
 ```
 
-This creates all the necessary database tables (users, courses, plans, favourites, etc.) in your local Postgres database. You should see:
+Expect `PASS: canonical migrations applied to Compose-managed local PostgreSQL 17`. The command validates that the connection is to the configured Compose PostgreSQL 17 instance and records applied migrations in `drizzle.__drizzle_migrations`. Rerunning it applies only pending migrations; it does not wipe the database. `db:push` is deliberately disabled.
 
-```bash
-[✓] Changes applied
-```
+When changing the schema, edit `src/db/schema.ts`, run `npm run db:generate`, review the generated SQL, and run `npm run db:migrate:local` again. For CI checks, use `npm run db:check` (offline) and `npm run db:test:docker` (isolated PostgreSQL).
 
 Then start the backend dev server:
 
@@ -257,10 +250,11 @@ If any feature doesn't work, check the **Quick Checklist** below.
 - Check that the frontend is running over HTTPS (should show `https://` not `http://`)
 
 ### Database errors or "unable to connect to Postgres"
-- Verify `docker-compose up` is running and shows "database system is ready"
-- Check for port conflicts: `lsof -i :5432` or `docker ps`
-- Try restarting: stop `docker-compose`, then `docker-compose up` again
-- If stuck, run `docker-compose down -v` then `docker-compose up` to reset. The `-v` flag removes Docker volumes (persistent data stored by the database), which clears all data and gives you a fresh database. This is useful when the database state becomes corrupted or when you want to start completely fresh.
+- From the repository root, check `docker compose --profile local ps postgres-dev` and the logs with `docker compose --profile local logs postgres-dev`.
+- Check the host port: `lsof -i :55432` or `docker ps`. The local migration guard intentionally refuses a mismatched port mapping.
+- Check that `backend/.env` has the documented `127.0.0.1:55432` settings, including `?sslmode=disable`; other environments must retain their own TLS policy.
+- Restart without deleting data: `docker compose --profile local restart postgres-dev`, then `npm run db:migrate:local` from `backend/`.
+- **Do not use `docker compose down -v` as a troubleshooting shortcut.** It removes persistent Compose volumes and can erase local work. For a database that contains application tables but lacks a migration journal, stop and investigate instead of bypassing the guard.
 
 ### Study groups don't load
 - Verify SISU Wrapper is running: `uv run fastapi dev api/main.py --port 8001`
@@ -282,11 +276,12 @@ Frontend:
 - [ ] Certificates present if testing HTTPS authentication
 
 Database:
-- [ ] docker-compose up in repository root
-- [ ] Shows "database system is ready"
+- [ ] `docker compose --profile local up -d postgres-dev` from repository root
+- [ ] PostgreSQL 17 on host `127.0.0.1:55432`; existing data preserved
 
 Backend:
-- [ ] npm run db:push completed successfully
+- [ ] `backend/.env` points to `sisukas_local` (including `?sslmode=disable`)
+- [ ] `npm run db:migrate:local` completed successfully
 - [ ] npm run dev in backend/
 - [ ] Shows "Server running on http://localhost:3000"
 
@@ -310,7 +305,7 @@ If all items are checked and something still doesn't work, check the respective 
 To stop development cleanly:
 
 1. Press `Ctrl+C` in each terminal running a service
-2. Last, run `docker-compose down` to stop the database container
+2. From the repository root, run `docker compose --profile local stop postgres-dev` to stop the database container without deleting the persistent volume
 
 To resume development, restart services in the same order as above.
 
@@ -320,7 +315,8 @@ Each service reads configuration from a `.env` file (created by `make setup`). C
 
 **Backend (`backend/.env`)**
 - `RESEND_API_KEY` — Optional; if missing, magic links print to terminal instead
-- `DATABASE_URL` — Copied from the backend `.env.example` by setup; verify it matches your local PostgreSQL credentials
+- `DATABASE_URL` — `postgresql://sisukas_local_user:local_dev_only@127.0.0.1:55432/sisukas_local?sslmode=disable` for the local Compose database; never use this local-only URI in Supabase deployments
+- `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` — Keep consistent with the URL (`127.0.0.1`, `55432`, `sisukas_local`, `sisukas_local_user`, `local_dev_only`)
 
 **SISU Wrapper (`sisu-wrapper/.env`)**
 - Typically requires no changes for local development
