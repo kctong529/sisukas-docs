@@ -5,9 +5,39 @@ description: "Inspect, compare, and troubleshoot Sisukas PostgreSQL environments
 ---
 
 > [!IMPORTANT]
-> These procedures distinguish **read-only inspection** from database changes. Always identify the Supabase project before running SQL, and never run RLS integration tests against production: the harness creates and deletes users and data. Existing databases were partly provisioned outside a complete version-controlled migration history. Do not run `db:push` or `db:migrate` against shared databases until that history is reconciled.
+> These procedures distinguish **read-only inspection** from database changes. Always identify the Supabase project before running SQL, and never run RLS integration tests against production: the harness creates and deletes users and data. Existing databases were partly provisioned outside a complete version-controlled migration history. `db:push` and generic `db:migrate` remain disabled on shared databases; use only the separately gated Test operator workflow and keep Production migrations blocked until reconciliation.
 
 This page describes the backend PostgreSQL operational state established during the [#135 investigation](https://github.com/kctong529/sisukas/issues/135) in November 2026 and the commands for checking it again. It is an **incident baseline**, not a claim that database provisioning or migrations are fully automated. For access-control reasoning, see [Row-Level Security](../../securities/row-level-security-testing/); for service configuration, see [Environment Variables](../env/).
+
+## Current maintenance workflow (November 30, 2026)
+
+**For routine migration authoring, use the backend repository's `backend/docs/MIGRATIONS.md` as the authoritative command runbook.** The investigation history further down this page is retained as historical evidence, not as the current instructions for deploying a schema change.
+
+The recovered history has two immutable migrations: `0000_sisukas_baseline` and `0001_provider_identity`. Future changes are appended to the same Drizzle journal. In `backend/`:
+
+```bash
+# After editing src/db/schema.ts
+npm run db:generate
+npm run db:migrate:local
+npm run db:check
+npm run db:test:docker
+
+# For policies/grants/triggers not modeled by the schema
+npm run db:generate:custom -- <migration_name>
+```
+
+The Test migration journal was successfully adopted on November 30, 2026 and independently verified; user-facing application smoke testing also passed. Routine Test migrations now have a manually gated operator procedure: `npm run db:preflight:test`, `npm run db:migrate:test:dry-run`, a separately approved `npm run db:migrate:test -- <tag>`, followed by `npm run db:verify:test` and application-level smoke checks. **The dry run produces only a plan; it does not execute SQL.** Review the full runbook and independently confirm Test identity, TLS, a usable backup, the exact SQL checksum and authorization before any shared-database write.
+
+**Production remains blocked.** Its historical migration journal has not been reconciled and the provider-identity uniqueness migration belongs to #218. `db:migrate:prod` and related commands intentionally refuse; do not bypass the guard with direct Drizzle execution. Never use an application deployment to run pending database migrations automatically.
+
+| Environment | History | Routine migration operation |
+| --- | --- | --- |
+| Local Compose PostgreSQL 17 | Canonical history | `npm run db:migrate:local` |
+| Disposable CI | Canonical history | Isolated integration harness |
+| Supabase Test | Canonical markers adopted on 2026-11-30 | Reviewed, manually gated Test command |
+| Supabase Production | Legacy journal, canonical baseline pending | **Disabled pending #218 and reconciliation** |
+
+The historical observations below (including references to an absent Test journal) describe **pre-adoption conditions** and must not be treated as current Test status.
 
 ## Database boundaries
 
