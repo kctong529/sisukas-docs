@@ -147,7 +147,10 @@ npm run db:migrate:local
 
 Expect `PASS: canonical migrations applied to Compose-managed local PostgreSQL 17`. The command validates that the connection is to the configured Compose PostgreSQL 17 instance and records applied migrations in `drizzle.__drizzle_migrations`. Rerunning it applies only pending migrations; it does not wipe the database. `db:push` is deliberately disabled.
 
-When changing the schema, edit `src/db/schema.ts`, run `npm run db:generate`, review the generated SQL, and run `npm run db:migrate:local` again. For CI checks, use `npm run db:check` (offline) and `npm run db:test:docker` (isolated PostgreSQL).
+After local setup, **adding or changing database tables follows the [Database Migrations](../database-migrations/) guide**. Edit `backend/src/db/schema.ts` (from the repository root), generate a versioned SQL migration with `npm run db:generate` (from `backend/`), review the new file under `backend/drizzle/migrations/` and its `meta/` journal/snapshot, then run `npm run db:migrate:local`. For policies, triggers, grants and data backfills not represented in `schema.ts`, use `npm run db:generate:custom -- <name>` to add a reviewed SQL file to the same journal. Run `npm run db:check` (offline) and `npm run db:test:docker` (isolated PostgreSQL) before committing.
+
+> [!WARNING]
+> Do not create another standalone `backend/drizzle/sql/000N_*.sql` file for a new migration or manually update the migration journal. Test requires a separate reviewed operator workflow; Production remains blocked.
 
 Then start the backend dev server:
 
@@ -328,6 +331,8 @@ If you need to modify environment variables, edit the `.env` file in the respect
 
 ## Related documentation
 
+- [Database Migrations](../database-migrations/) — Add a table or custom SQL, review the migration and deploy safely.
+- [Database Operations](../database-operations/) — Inspect current database state and historical recovery evidence.
 - [Environment Variables](../env/) — Full configuration inventory.
 - [Makefile Reference](../makefile/) — Supported setup targets.
 - [System Overview](../../system-overview/) — Service responsibilities.

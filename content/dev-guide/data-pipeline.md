@@ -1,5 +1,5 @@
 ---
-weight: 7
+weight: 8
 title: "Data Pipeline"
 description: "How Sisukas ingests, reconciles, and publishes active and historical course catalogues."
 ---

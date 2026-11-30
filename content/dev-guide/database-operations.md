@@ -1,165 +1,13 @@
 ---
-weight: 6
+weight: 7
 title: "Database Operations"
-description: "Inspect, compare, and troubleshoot Sisukas PostgreSQL environments, RLS, and migration history."
+description: "Read-only database inspection, historical recovery, access control, and troubleshooting."
 ---
 
 > [!IMPORTANT]
-> These procedures distinguish **read-only inspection** from database changes. Always identify the Supabase project before running SQL, and never run RLS integration tests against production: the harness creates and deletes users and data. Existing databases were partly provisioned outside a complete version-controlled migration history. `db:push` and generic `db:migrate` remain disabled on shared databases; use only the separately gated Test operator workflow and keep Production migrations blocked until reconciliation.
+> **For new tables, custom SQL, local migration commands, or a controlled Test release, use [Database Migrations](../database-migrations/).** For first-time setup, start with [Local Development](../running-locally/). Production migrations remain blocked pending reconciliation and #218.
 
-This page describes the backend PostgreSQL operational state established during the [#135 investigation](https://github.com/kctong529/sisukas/issues/135) in November 2026 and the commands for checking it again. It is an **incident baseline**, not a claim that database provisioning or migrations are fully automated. For access-control reasoning, see [Row-Level Security](../../securities/row-level-security-testing/); for service configuration, see [Environment Variables](../env/).
-
-## Permanent migration runbook (authoritative)
-
-The following routine contributor and operator instructions live here in the **documentation suite**. Backend Markdown files are limited to short pointers and a quickstart.
-
-#### Authoring and operator procedures
-
-> Current scope (2026-11-30): Test adopted the immutable `0000`/`0001` history; Production still has a historical journal and **is not authorized for routine migration execution**. This document replaces historical #197 recovery steps for day-to-day changes. A Test-only operator command is provided; Production commands intentionally refuse.
-
-### Roles and source of truth
-
-- `src/db/schema.ts`: Drizzle-managed tables/columns/indexes.
-- `drizzle/migrations/*.sql`, `meta/_journal.json`, snapshots: **one ordered history**. Never rewrite a migration already applied to Test or Production.
-- `drizzle/migrations/baseline-manifest.json`: pins only the first two recovered migrations forever; later migrations are append-only and do **not** belong in this immutable manifest.
-- `drizzle/sql/`: historical standalone scripts; do not extend or rerun them as a parallel new-migration history.
-- `scripts/migration_recovery/`: one-time recovery procedures, not routine deployment.
-
-### Example 1: Add a table
-
-From the repository root:
-
-```bash
-# Start isolated local PG17
-docker compose --profile local up -d postgres-dev
-cd backend
-npm ci
-# Edit src/db/schema.ts to declare the new table and indexes.
-npm run db:generate
-# Review drizzle/migrations/000N_*.sql and meta/_journal.json and snapshot.
-npm run db:migrate:local
-npm run db:check
-npm run db:test:docker
-npm run db:smoke:local  # while backend dev server is running
-```
-
-Commit the **schema TypeScript, SQL, journal, snapshot and regression tests together**. The first new migration after `0001_provider_identity` will be `0002_...`. Generation automatically prefixes new SQL with `SET search_path TO public;` followed by a Drizzle statement breakpoint; do not remove it. The recovered baseline clears the session `search_path`, and later unqualified `pgTable()` DDL otherwise fails on fresh databases. Do not edit the first two migrations, reset timestamps, or manually add journal entries. When branch histories conflict, rebase and regenerate the *unapplied* migration rather than merging competing journal entries.
-
-When a schema modification is incompatible with the running version, use expand-and-contract: add nullable/backward-compatible structures, deploy and backfill safely, then remove old structures in a separate reviewed migration. Consider locking, transaction duration, load, rollback and data retention.
-
-### Example 2: Custom RLS policy, trigger, or grants
-
-Use the official Drizzle Kit custom migration path (not a new file under `drizzle/sql/`):
-
-```bash
-cd backend
-npm run db:generate:custom -- policy_course_notes
-# Edit the generated drizzle/migrations/000N_*.sql.
-# Write explicit CREATE/ALTER POLICY, GRANT/REVOKE or trigger SQL.
-npm run db:migrate:local
-npm run db:check
-npm run db:test:docker
-```
-
-See [Drizzle custom migrations](https://orm.drizzle.team/docs/kit-custom-migrations). Generated custom SQL must have a separate reviewed security/invariant test. Include idempotence, failure, least privilege and authorization scenarios where appropriate. SQL that changes schema objects already modeled by Drizzle must be kept synchronized with `schema.ts` to avoid generation drift. Never manually rewrite the migration journal or deploy untracked SQL.
-
-### Example 3: Change an existing column
-
-If `course_notes.text` must become NOT NULL, do **not** immediately make a destructive alteration. First add a compatible column/default or optional field, backfill in a separately reviewed migration, check row counts and failures, and then add the constraint after code has been updated. Test older and newer backend versions against the transitional schema. Explicitly document any irreversible data loss.
-
-### Operator-controlled Test deployment (not automatic CI/CD)
-
-**Prerequisites:** reviewed code and migration SQL, successful disposable upgrade simulation, a fresh and usable Test recovery point, independently verified Supabase Test project reference/endpoint/IP/role, no competing DDL, approved change window, and a reviewed SQL checksum. The live Test journal must contain the immutable `0000` and `0001` markers. This command rejects unknown histories, multiple pending migrations, insecure TLS and inconsistent targets.
-
-Use a **direct or session-pooler** PostgreSQL connection on port 5432, not transaction pooling. All variables below must be supplied from independently trusted Test project settings; the connection must not be a Production URL. Never paste credentials into tickets or public logs.
-
-```bash
-cd backend
-# Supply TEST_DATABASE_URL from a secure local environment; never echo it.
-# Set these after confirming the Test project in the Supabase dashboard:
-export SISUKAS_EXPECTED_TEST_HOST='<verified Test connection hostname>'
-export SISUKAS_EXPECTED_TEST_PROJECT_REF='<verified Test project reference>'
-export SISUKAS_EXPECTED_TEST_SERVER='<host(inet_server_addr()) without /128>'
-export SISUKAS_DB_TLS_CA_FILE='<local trusted Supabase root CA PEM path>'
-
-# Read-only plan: lists pending journal entries and SQL hashes.
-npm run db:preflight:test
-npm run db:migrate:test:dry-run
-```
-
-`dry-run` here means **read-only migration planning, not execution with rollback**. For risky DDL, rehearse separately against a restored copy. Review the exact SQL file and check that **one and only one** migration is pending. Reconcile any unexpected journal record offline; do not force the tool.
-
-After an independent approval specific to that migration:
-
-```bash
-# Replace with the planned migration tag, checksum, and a real private Test backup checksum.
-TAG='0002_example_change'
-export SISUKAS_TEST_REVIEWED_SQL_SHA256="$(shasum -a 256 "drizzle/migrations/$TAG.sql" | awk '{print $1}')"
-export SISUKAS_TEST_BACKUP_SHA256='<verified SHA-256 of private Test backup>'
-export SISUKAS_TEST_MIGRATION_APPROVAL="APPLY_TEST_$TAG"
-
-# WRITES to Supabase Test. The reviewed SQL hash must be independently approved.
-npm run db:migrate:test -- "$TAG"
-npm run db:verify:test
-```
-
-The `shasum` command only computes a digest; **comparing it against the separately reviewed digest is the operator's responsibility**. The backup hash variable records evidence; the wrapper does not itself open or validate that backup. An environment variable token is an additional guard, not a substitute for authorization. The wrapper uses Drizzle's versioned migrator; it refuses to run when the journal has not been adopted or has diverged from the repository. It requires exactly one pending migration per invocation. PostgreSQL DDL may have side effects or non-transactional statements: check migration-specific transaction and rollback behavior *before* approval.
-
-**Postflight:** independently inspect applied hash/timestamp and affected schema objects, review RLS/grants and data invariants, check Test backend `/health`, and manually smoke the affected API/UI. Save the approved commit, SQL hash, backup identifier, operator, execution result, and postflight in a private change record. If connection drops around commit, treat the result as unknown: inspect the journal read-only before any retry.
-
-### Production deployment — deliberately blocked
-
-```bash
-npm run db:preflight:prod
-npm run db:migrate:prod:dry-run
-npm run db:migrate:prod
-npm run db:verify:prod
-```
-
-**All four commands deliberately refuse.** Production still has its legacy migration journal and is missing the provider-identity index (`0001`) tracked in #218. The historical record must be preserved. A separately reviewed baseline-only adoption plan, #218 execution and postflight, and an operator-approved release process are required before routine Production commands can be enabled. Do **not** copy Test's journal markers or bypass the guard by running Drizzle directly against Production.
-
-Once reconciliation is done, the desired release order is: reviewed local/CI migration → approved Test migration and smoke → Production preflight and backup → separate Production migration approval → schema/data verification → compatible backend promotion. Application deployment workflows must not automatically run DB migrations.
-
-### Common stop conditions
-
-- Unexpected journal hash/timestamp, missing baseline marker, or schema drift.
-- `db:generate` edits previously applied SQL or rewrites canonical snapshots.
-- Multiple pending migrations with incompatible dependency/rollout ordering.
-- Production database URL or unverifiable target identity.
-- Backup not verified, missing TLS CA, connection through transaction pooler, or competing DDL.
-- An error after a partially applied migration or a dropped connection during a commit.
-
-Do **not** delete or edit journal rows to make the migrator pass. Investigate and use an independently reviewed recovery plan. The historical #197 runbooks remain archived for investigation, not normal operation.
-
-## Current maintenance workflow (November 30, 2026)
-
-**This documentation-suite page is the authoritative runbook.** The short `backend/README.md` and `backend/DATABASE.md` point here, rather than maintaining a second copy.
-
-The recovered history has two immutable migrations: `0000_sisukas_baseline` and `0001_provider_identity`. Future changes are appended to the same Drizzle journal. In `backend/`:
-
-```bash
-# After editing src/db/schema.ts
-npm run db:generate
-npm run db:migrate:local
-npm run db:check
-npm run db:test:docker
-
-# For policies/grants/triggers not modeled by the schema
-npm run db:generate:custom -- <migration_name>
-```
-
-The Test migration journal was successfully adopted on November 30, 2026 and independently verified; user-facing application smoke testing also passed. Routine Test migrations now have a manually gated operator procedure: `npm run db:preflight:test`, `npm run db:migrate:test:dry-run`, a separately approved `npm run db:migrate:test -- <tag>`, followed by `npm run db:verify:test` and application-level smoke checks. **The dry run produces only a plan; it does not execute SQL.** Review the full runbook and independently confirm Test identity, TLS, a usable backup, the exact SQL checksum and authorization before any shared-database write.
-
-**Production remains blocked.** Its historical migration journal has not been reconciled and the provider-identity uniqueness migration belongs to #218. `db:migrate:prod` and related commands intentionally refuse; do not bypass the guard with direct Drizzle execution. Never use an application deployment to run pending database migrations automatically.
-
-| Environment | History | Routine migration operation |
-| --- | --- | --- |
-| Local Compose PostgreSQL 17 | Canonical history | `npm run db:migrate:local` |
-| Disposable CI | Canonical history | Isolated integration harness |
-| Supabase Test | Canonical markers adopted on 2026-11-30 | Reviewed, manually gated Test command |
-| Supabase Production | Legacy journal, canonical baseline pending | **Disabled pending #218 and reconciliation** |
-
-The historical observations below (including references to an absent Test journal) describe **pre-adoption conditions** and must not be treated as current Test status.
+This page is the operational reference and historical evidence from #135 and #197. Some historical observations predate the successful **2026-11-30 Test journal adoption** and must not be interpreted as the current Test state. See the [migration guide](../database-migrations/) for authoritative release procedures.
 
 ## Database boundaries
 
@@ -340,7 +188,11 @@ diff -u test-schema.sql production-schema.sql
 
 The November 2026 corrected dumps differed in the test database's missing RLS configuration (nine table flags and 33 policies) and its initially absent `plans_one_active_per_user` index. The policies were restored by the three tracked SQL scripts and the index was later verified in test. This does **not** demonstrate equivalence of ownership, grants, external schemas, or Supabase-managed objects: the dump options intentionally exclude some of those concerns.
 
-## Migration history
+## Historical migration records (reference only)
+
+> [!WARNING]
+> The `0001`–`0005` standalone SQL and legacy journal notes below describe **historical manual operations before the canonical #197 history was adopted in Test**. They are **not a recipe for a new migration**. To add a table or custom SQL today, use [Database Migrations](../database-migrations/) and the version-controlled `backend/drizzle/migrations/` chain.
+
 
 **The supported contributor workflow uses canonical versioned migrations, not schema push.** `npm run db:push` is disabled; `npm run db:migrate` is restricted to deliberately disposable databases. From `backend/`, use `npm run db:generate` to generate SQL from `src/db/schema.ts`, `npm run db:migrate:local` to apply it to the persistent Compose-managed PostgreSQL 17 database, and `npm run db:check` / `npm run db:test:docker` for offline and isolated-database validation. See [Local Development](../running-locally/) and [Environment Variables](../env/).
 
@@ -382,7 +234,7 @@ For local development, change `backend/src/db/schema.ts`, generate and review ca
 
 Until shared database migration histories have been individually reconciled and approved, deploy changes with a separately reviewed environment-specific plan. Confirm the target Supabase project, preserve backups, test on Test before Production, and avoid replaying the baseline against existing tables. The `#197` journal-adoption scripts are **not contributor migration commands**.
 
-## Calendar preference migration (`0005`)
+## Historical Calendar preference migration (`0005`)
 
 `backend/drizzle/sql/0005_calendar_visibility_preferences.sql` creates `calendar_hidden_groups` and `calendar_occurrence_overrides`, their constraints, grants, and eight RLS policies. `backend/drizzle/sql/verify_0005_calendar_visibility_preferences.sql` provides read-only structural inspection. The migration was applied to **Supabase Test and Production** by 14 November 2026. Production execution completed with `COMMIT`, and read-only verification matched the Test structure. Calendar persistence validation (#192) completed on Supabase Test and staging: all 37 tracked scenarios passed. Production deployment was subsequently reported successful; guest smoke passed 4/4; authenticated Production Calendar smoke remains separately pending. See [Calendar Visibility Testing](../calendar-visibility-testing/) for the reproducible evidence.
 

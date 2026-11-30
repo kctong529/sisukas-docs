@@ -7,21 +7,21 @@ description: "Practical instructions for building, testing, running, and maintai
 > [!NOTE]
 > The Developer Guide answers **what to do in the repository and how to do it**. Commands, environment requirements, API usage, maintenance, and failure recovery belong here. Architectural reasoning and stable data contracts live in [Architecture](../architecture/), not in duplicate explanations on these pages.
 
-## Setup and tooling
+## Get started
 
 - [Local Development](./running-locally/) — Start the services, configure local HTTPS, and troubleshoot startup.
 - [Environment Variables](./env/) — Configure each service safely.
 - [Makefile Reference](./makefile/) — Understand setup and maintenance targets.
-- [State Conventions](./stores/) — Prescriptive Svelte store patterns for contributors; not a description of every existing runtime adapter.
-- [Frontend UI Conventions](./frontend-ui-conventions/) — Shared styling tokens, view headings, responsive rules, accessibility, and intentional feature-specific exceptions.
+- [Frontend UI Conventions](./frontend-ui-conventions/) — Shared styling tokens, responsive rules, accessibility, and intentional exceptions.
+- [State Conventions](./stores/) — Prescriptive Svelte store patterns for contributors.
 
-## Data operations
+## Database and data maintenance
 
+- [Database Migrations](./database-migrations/) — Add tables or custom SQL, generate reviewed migrations, apply locally, and follow Test release gates.
 - [Database Operations](./database-operations/) — Inspect, compare, and troubleshoot PostgreSQL environments, RLS, and migration history.
-- [Release Procedure](./release-procedure/) — Prepare a release candidate, coordinate database rollout, deploy, verify, and tag.
 - [Data Pipeline](./data-pipeline/) — Run, validate, reconcile, and publish course datasets.
-- [Historical Records](./historical/) — Collect and maintain historical datasets.
 - [Curriculum Metadata](./curriculum-metadata/) — Maintain curated curriculum source files and validation.
+- [Historical Records](./historical/) — Collect and maintain historical datasets.
 - [Transcript Import](./transcript-import/) — Operate and verify the import workflow.
 
 ## Service reference
@@ -29,6 +29,11 @@ description: "Practical instructions for building, testing, running, and maintai
 - [SISU Wrapper API](./api/) — Wrapper endpoints and Python library usage.
 - [Calendar Preference API](./calendar-preference-api/) — Authenticated Calendar visibility persistence endpoints and integration tests.
 - [Calendar Visibility Testing](./calendar-visibility-testing/) — Frontend/backend regression commands, browser acceptance checks, and #192 coverage boundary.
+- [Authentication Testing](./authentication-testing/) — Local and controlled authentication test procedures.
+
+## Release and deployment
+
+- [Release Procedure](./release-procedure/) — Prepare a release candidate, coordinate database rollout, deploy, verify, and tag.
 
 ## Read the design
 

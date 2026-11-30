@@ -1,5 +1,5 @@
 ---
-weight: 8
+weight: 16
 title: "Release Procedure"
 description: "Prepare, validate, deploy, and tag Sisukas releases without bypassing PostgreSQL migration safety checks."
 ---

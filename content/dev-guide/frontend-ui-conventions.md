@@ -1,5 +1,5 @@
 ---
-weight: 6
+weight: 4
 title: "Frontend UI Conventions"
 description: "Shared styling tokens, interaction and responsive conventions for the Sisukas frontend, with feature-specific exceptions."
 ---

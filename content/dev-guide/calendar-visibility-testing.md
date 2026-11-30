@@ -1,5 +1,5 @@
 ---
-weight: 10
+weight: 14
 title: "Calendar Visibility Testing"
 description: "Runbook for Calendar preference contract, database, RLS, and two-account staging Playwright tests (#192)."
 ---

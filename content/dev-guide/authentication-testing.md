@@ -1,5 +1,5 @@
 ---
-weight: 9
+weight: 15
 title: "Authentication Testing"
 description: "Local checks, controlled OAuth callback integration, Test database safeguards and deployment verification."
 ---

@@ -1,5 +1,5 @@
 ---
-weight: 9
+weight: 13
 title: "Calendar Preference API"
 description: "Authenticated plan-scoped Calendar preference endpoints, semantics, errors, and test workflow."
 ---
